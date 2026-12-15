@@ -103,6 +103,10 @@
  *               luminance). Falls back to the dark ink for anything unparseable
  *   dollarsToCents(value) -> whole cents for a typed dollar amount ("3.20", "$12", ".5"), else null
  *   quickLogAmount(type) -> 1.5 (oz) for poured stock, 1 (unit) for counted stock
+ *   servingAmount(type) -> one serving: 1 unit when counted, else 12 oz of Beer, 5 oz of Wine, 1.5 oz otherwise
+ *   autoMenuItem(type, menuItems) -> { name, kind: "straight"|"counted", ingredients: [{ typeId, amount }] }
+ *               that buying stock of the type adds to the menu, or null when the menu already sells it
+ *               on its own (same kind, same type) or it is a poured type with no alcohol
  *   nightRecap(state, nightId) -> [{ personId, name, drinks, ounces, standardDrinks, costCents }]: one night's
  *               crew pours and unvoided crew ring-ups grouped by drinker, oldest first, each drink
  *               { kind: "pour"|"ringUp", id, bottleId, typeId, menuItemId, name, amount, ounces, standardDrinks,
@@ -1301,6 +1305,42 @@ var RNMBDomain = (function () {
     return type && type.measure === MEASURE_UNIT ? 1 : 1.5;
   }
 
+  /** One serving of a stock type: 1 unit when counted, else a glass of beer or wine or a shot of anything else. */
+  function servingAmount(type) {
+    if (type && type.measure === MEASURE_UNIT) return 1;
+    var category = type && type.category;
+    if (category === "Beer") return 12;
+    if (category === "Wine") return 5;
+    return 1.5;
+  }
+
+  /**
+   * The menu item that buying stock of `type` puts on the menu: a counted item for
+   * counted stock, a straight pour of one serving for poured stock. null when the
+   * menu already sells the type on its own, and for a poured type with no alcohol,
+   * which is a cocktail ingredient rather than a drink. The name is the type's,
+   * qualified only when another item already has it.
+   */
+  function autoMenuItem(type, menuItems) {
+    if (!type || !type.id) return null;
+    var counted = type.measure === MEASURE_UNIT;
+    if (!counted && !(Number(type.abv) > 0)) return null;
+    var kind = counted ? "counted" : "straight";
+    var items = menuItems || [];
+    var covered = items.some(function (item) {
+      return item.kind === kind && menuItemIngredients(item).some(function (ingredient) { return ingredient.typeId === type.id; });
+    });
+    if (covered) return null;
+    var taken = items.map(function (item) { return String(item.name || "").trim().toLowerCase(); });
+    var base = String(type.name || "").trim();
+    if (!base) return null;
+    var name = [base, base + (counted ? ", single" : ", straight pour")].find(function (candidate) {
+      return taken.indexOf(candidate.toLowerCase()) < 0;
+    });
+    if (!name) return null;
+    return { name: name, kind: kind, ingredients: [{ typeId: type.id, amount: servingAmount(type) }] };
+  }
+
   function timeOf(value) {
     var time = Date.parse(value);
     return Number.isFinite(time) ? time : -Infinity;
@@ -1815,6 +1855,8 @@ var RNMBDomain = (function () {
     parseVolumeOunces: parseVolumeOunces,
     contrastInk: contrastInk,
     quickLogAmount: quickLogAmount,
+    servingAmount: servingAmount,
+    autoMenuItem: autoMenuItem,
     recentLogItems: recentLogItems,
     nightRecap: nightRecap,
     crewDrinksOnNight: crewDrinksOnNight,

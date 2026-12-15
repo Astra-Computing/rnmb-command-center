@@ -108,6 +108,18 @@ async function clickForToast(session, selector, text) {
   );
 }
 
+/** Like clickForToast, for a toast that starts with `prefix` (adding stock may also name the menu item it created). */
+async function clickForToastStarting(session, selector, prefix) {
+  const { page } = session;
+  const count = (await session.toasts()).length;
+  await page.click(selector);
+  await page.waitForFunction(
+    ({ count, prefix }) => window.__toasts.slice(count).some((toast) => toast.startsWith(prefix)),
+    { count, prefix },
+    { timeout: 10000 }
+  );
+}
+
 /** Add a beverage type through the Inventory tab's Add Type form; returns the saved type. */
 async function addTypeViaForm(session, { name, category, measure = "oz", abv, unitOz }) {
   const { page } = session;
@@ -130,7 +142,7 @@ async function addStockViaForm(session, { typeId, nickname, size }) {
   await page.selectOption("#bottleForm [name='typeId']", typeId);
   await page.fill("#bottleForm [name='nickname']", nickname);
   if (size !== undefined) await page.fill("#bottleForm [name='sizeOz']", String(size));
-  await clickForToast(session, "#bottleForm button[type='submit']", "Bottle added to inventory.");
+  await clickForToastStarting(session, "#bottleForm button[type='submit']", "Stock added to inventory.");
   const bottle = await page.evaluate((name) => window.__rnmb.state.bottles.find((entry) => entry.nickname === name), nickname);
   assert.ok(bottle, `stock ${nickname} was saved`);
   return bottle;
@@ -906,7 +918,7 @@ const scenarios = [
         assert.equal(can.abv, 5);
 
         await page.selectOption("#bottleForm [name='typeId']", can.id);
-        assert.equal((await page.textContent("#bottleSizeLabel")).trim(), "Size units");
+        assert.equal((await page.textContent("#bottleSizeLabel")).trim(), "Size (units)");
         assert.equal(await page.inputValue("#bottleForm [name='sizeOz']"), "12", "counted stock defaults to 12 units");
         assert.equal(await page.getAttribute("#bottleForm [name='sizeOz']", "step"), "1");
 
@@ -920,7 +932,7 @@ const scenarios = [
         // Switching back to a poured type restores the ounce label and default.
         const bourbonId = await page.evaluate(() => window.__rnmb.state.types.find((type) => type.name === "House Bourbon").id);
         await page.selectOption("#bottleForm [name='typeId']", bourbonId);
-        assert.equal((await page.textContent("#bottleSizeLabel")).trim(), "Size oz");
+        assert.equal((await page.textContent("#bottleSizeLabel")).trim(), "Size");
         assert.equal(await page.inputValue("#bottleForm [name='sizeOz']"), "25.36");
         session.assertClean();
       } finally {
@@ -1056,7 +1068,7 @@ const scenarios = [
         assert.ok(options.includes(canStock.id), "the can is offered");
 
         await page.selectOption("#pourForm [name='bottleId']", canStock.id);
-        assert.equal((await page.textContent("#pourAmountLabel")).trim(), "Units consumed");
+        assert.equal((await page.textContent("#pourAmountLabel")).trim(), "Amount (units)");
         assert.equal(await page.getAttribute("#pourForm [name='ounces']", "step"), "1");
         assert.equal(await page.inputValue("#pourForm [name='ounces']"), "1");
 
@@ -1327,7 +1339,7 @@ const scenarios = [
         await setLevel(b.id, 0.75);
         await page.click('.tab-button[data-tab="menu"]');
         assert.equal((await card.locator("[data-menu-price]").textContent()).trim(), "$1.50");
-        assert.match(await card.locator("[data-menu-detail]").textContent(), /more than one bottle/);
+        assert.match(await card.locator("[data-menu-detail]").textContent(), /more than one stock item/);
         session.assertClean();
       } finally {
         await session.close();
@@ -3878,6 +3890,54 @@ const scenarios = [
     }
   },
   {
+    name: "Buying stock puts it on the menu once, as a straight pour or a counted item",
+    async run({ browser }) {
+      const session = await openPage(browser, { allowConsole: apiConfig404 });
+      const { page } = session;
+      const menuFor = (typeId) => page.evaluate((id) => window.__rnmb.state.menuItems
+        .filter((item) => item.kind !== "cocktail" && item.ingredients.some((ingredient) => ingredient.typeId === id)), typeId);
+      try {
+        // A counted pack becomes a counted item of one unit, and the toast says so.
+        const can = await addTypeViaForm(session, { name: "Pilsner can", category: "Beer", measure: "unit", unitOz: 12, abv: 5 });
+        const toasts = (await session.toasts()).length;
+        await addStockViaForm(session, { typeId: can.id, nickname: "Pilsner case", size: 24 });
+        assert.ok((await session.toasts()).slice(toasts).includes("Stock added to inventory. Pilsner can is on the menu as a counted item."));
+        let items = await menuFor(can.id);
+        assert.equal(items.length, 1);
+        assert.equal(items[0].name, "Pilsner can");
+        assert.equal(items[0].kind, "counted");
+        assert.equal(items[0].ingredients[0].amount, 1);
+
+        // A second pack of the same type adds stock but no second menu item.
+        const before = (await session.toasts()).length;
+        await addStockViaForm(session, { typeId: can.id, nickname: "Pilsner case 2", size: 24 });
+        assert.ok((await session.toasts()).slice(before).includes("Stock added to inventory."));
+        assert.equal((await menuFor(can.id)).length, 1);
+
+        // A poured wine becomes a 5 oz straight pour.
+        const wine = await addTypeViaForm(session, { name: "House Red", category: "Wine", abv: 13 });
+        await addStockViaForm(session, { typeId: wine.id, nickname: "Red bottle", size: 25.36 });
+        items = await menuFor(wine.id);
+        assert.equal(items.length, 1);
+        assert.equal(items[0].kind, "straight");
+        assert.equal(items[0].ingredients[0].amount, 5);
+
+        // A poured mixer is a cocktail ingredient, so it gets nothing.
+        const mixer = await addTypeViaForm(session, { name: "Tonic", category: "Mixer", abv: 0 });
+        await addStockViaForm(session, { typeId: mixer.id, nickname: "Tonic bottle", size: 33.81 });
+        assert.equal((await menuFor(mixer.id)).length, 0);
+
+        // The new items are on the Menu tab with a price.
+        await page.click('.tab-button[data-tab="menu"]');
+        const names = await page.$$eval("#menuList .menu-card strong", (list) => list.map((node) => node.textContent.trim()));
+        assert.ok(names.includes("Pilsner can") && names.includes("House Red"), `menu shows the new items (got ${names.join(", ")})`);
+        session.assertClean();
+      } finally {
+        await session.close();
+      }
+    }
+  },
+  {
     name: "Every volume field takes millilitres as well as ounces, and counted stock still takes only whole units",
     async run({ browser }) {
       const session = await openPage(browser, { allowConsole: apiConfig404 });
@@ -3891,7 +3951,7 @@ const scenarios = [
         await page.fill("#bottleForm [name='nickname']", "Metric bottle");
         await page.fill("#bottleForm [name='sizeOz']", "750");
         await page.selectOption("#bottleForm [name='sizeOzUnit']", "ml");
-        await clickForToast(session, "#bottleForm button[type='submit']", "Bottle added to inventory.");
+        await clickForToastStarting(session, "#bottleForm button[type='submit']", "Stock added to inventory.");
         const metric = await page.evaluate(() => window.__rnmb.state.bottles.find((b) => b.nickname === "Metric bottle"));
         assert.ok(metric, "the metric bottle was saved");
         assert.equal(metric.size, 25.36, "750 picked as ml is stored as 25.36 oz");
@@ -3953,7 +4013,7 @@ const scenarios = [
         await page.fill("#bottleForm [name='nickname']", "Pasted bottle");
         await page.fill("#bottleForm [name='sizeOz']", "1 L");
         await page.selectOption("#bottleForm [name='sizeOzUnit']", "oz");
-        await clickForToast(session, "#bottleForm button[type='submit']", "Bottle added to inventory.");
+        await clickForToastStarting(session, "#bottleForm button[type='submit']", "Stock added to inventory.");
         const pasted = await page.evaluate(() => window.__rnmb.state.bottles.find((b) => b.nickname === "Pasted bottle"));
         assert.equal(pasted.size, 33.81, "\"1 L\" typed in the box beats the dropdown saying oz");
 

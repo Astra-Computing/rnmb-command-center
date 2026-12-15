@@ -572,10 +572,10 @@ function preparePour(night, { id, personId, bottleId, ounces, timestamp }) {
   const bottle = bottleById(bottleId);
   const type = typeById(bottle?.typeId);
   const amount = Number(ounces);
-  if (!bottle || !type || !(amount > 0)) throw refusal("Pick a stocked bottle and a valid pour.");
+  if (!bottle || !type || !(amount > 0)) throw refusal("Pick a stock item and a valid amount.");
   if (!(Number(type.abv) > 0)) throw refusal(`${type.name} has no alcohol, so it is not logged as a pour.`);
   if (isCounted(type) && !Number.isInteger(amount)) throw refusal(`${type.name} is counted stock, so log a whole number of units.`);
-  if (amount > Number(bottle.remaining)) throw refusal("That pour exceeds the bottle inventory.");
+  if (amount > Number(bottle.remaining)) throw refusal("That is more than is left in that stock item.");
   const pour = {
     id: id || uid(),
     personId,
@@ -1783,7 +1783,7 @@ function renderForms() {
     // stockLabel, not bottleLabel: "House Bourbon: The Briefing Bottle" needed
     // 382px of dropdown and never got it. The nickname alone identifies it.
     (bottle) => `${stockLabel(bottle)} · ${amountText(typeById(bottle.typeId), bottle.remaining)} left`,
-    "No stocked bottles"
+    "Nothing in stock"
   );
   if (pourable.some((bottle) => bottle.id === chosenBottle)) bottleSelect.value = chosenBottle;
   syncPourAmountField();
@@ -1830,6 +1830,7 @@ function readVolumeField(input) {
 
 const POURED_SIZE_DEFAULT = 25.36;
 const COUNTED_SIZE_DEFAULT = 12;
+const STOCK_ADDED_MESSAGE = "Stock added to inventory.";
 
 /** Add Stock: the size is ounces for poured types and whole units for counted ones. */
 function syncBottleSizeField() {
@@ -1843,7 +1844,7 @@ function syncBottleSizeField() {
   // Counted stock is a whole number of units, so it keeps the number spinner. A
   // volume is typed, because a number input throws away "750 ml" before we see it.
   setVolumeField(input, { volume: !counted, min: "1", step: "1" });
-  document.querySelector("#bottleSizeLabel").textContent = counted ? "Size units" : "Size oz";
+  document.querySelector("#bottleSizeLabel").textContent = counted ? "Size (units)" : "Size";
 }
 
 /** Log Consumption: a count for counted stock, ounces for poured stock. */
@@ -1855,7 +1856,7 @@ function syncPourAmountField() {
   if (input.dataset.measure !== measure) input.value = counted ? 1 : 1.5;
   input.dataset.measure = measure;
   setVolumeField(input, { volume: !counted, min: "1", step: "1" });
-  document.querySelector("#pourAmountLabel").textContent = counted ? "Units consumed" : "Ounces consumed";
+  document.querySelector("#pourAmountLabel").textContent = counted ? "Amount (units)" : "Amount";
 }
 
 /** Add Type: unit volume is shown, required and submitted only for counted types. */
@@ -2173,7 +2174,7 @@ function renderLowSupply() {
   target.innerHTML = "";
   target.classList.toggle("empty-state", low.length === 0);
   if (!low.length) {
-    target.textContent = "No bottles are filing a distress report.";
+    target.textContent = "No stock is filing a distress report.";
     return;
   }
 
@@ -2258,7 +2259,7 @@ function quickLogMenuOffer(menuItem) {
     const shortfall = RNMBDomain.sourcesShortfall(ingredients[short], picks[short].sources);
     return {
       ok: false,
-      label: "Needs two bottles",
+      label: "Needs two stock items",
       reason: `${type?.name || "An ingredient"} is short ${exactAmountText(type, shortfall)} in every single bottle, so ${menuItem.name} was not logged. Ring it up on the register to split it, or top that bottle's level up.`
     };
   }
@@ -2712,7 +2713,7 @@ function renderInventory() {
   inventory.innerHTML = "";
   inventory.classList.toggle("empty-state", state.bottles.length === 0);
   if (!state.bottles.length) {
-    inventory.textContent = "No bottles logged yet.";
+    inventory.textContent = "No stock logged yet.";
   } else {
     state.bottles.forEach((bottle) => {
       const type = typeById(bottle.typeId);
@@ -2740,14 +2741,14 @@ function renderInventory() {
         <small>${money(bottle.price)} paid by ${escapeHtml(buyer?.name || "Unknown")}</small>
         <form class="level-form" data-level-form="${escapeHtml(bottle.id)}">
           <label>
-            <span>Set level</span>
+            <span>${counted ? "Set level (units)" : "Set level"}</span>
             ${counted
               ? `<input name="level" type="number" min="0" max="${Number(bottle.size) || 0}" step="1" value="${level}" required>`
               : `<span class="amount-field"><input name="level" type="text" inputmode="decimal" autocomplete="off" value="${level}" required><select class="unit-select" name="levelUnit" data-unit-for="level" aria-label="Unit"><option value="oz" selected>oz</option><option value="ml">ml</option><option value="cl">cl</option><option value="l">L</option></select></span>`}
           </label>
           <button type="submit">Set</button>
         </form>
-        <button class="remove-button" type="button" data-remove-bottle="${escapeHtml(bottle.id)}" aria-label="Remove bottle">×</button>
+        <button class="remove-button" type="button" data-remove-bottle="${escapeHtml(bottle.id)}" aria-label="Remove stock item">×</button>
       `;
       inventory.append(card);
     });
@@ -2975,7 +2976,7 @@ function renderMenu() {
       price = `<span class="pill hot" data-menu-price>Unavailable</span>`;
       detail = short.length ? `Not enough ${short.join(", ")} in stock.` : "This item has no ingredients.";
     } else {
-      const split = quote.ingredients.some((ingredient) => ingredient.short) ? " · poured from more than one bottle" : "";
+      const split = quote.ingredients.some((ingredient) => ingredient.short) ? " · drawn from more than one stock item" : "";
       price = `<span class="pill price-pill" data-menu-price>${money(quote.priceCents / 100)}</span>`;
       detail = `Cost ${money(quote.costCents / 100)} · ${state.markupPercent}% markup${split}`;
     }
@@ -3253,7 +3254,7 @@ function renderRegisterIngredients() {
             <span class="field-label">${counted ? "Units" : "Oz"}</span>
             <input name="sourceAmount" type="number" inputmode="decimal" min="${counted ? "1" : "0.01"}" step="${counted ? "1" : "0.01"}" value="${Number.isFinite(amount) ? escapeHtml(String(amount)) : ""}" ${refs}>
           </label>
-          ${sourceIndex > 0 ? `<button class="register-secondary register-remove" type="button" data-remove-source ${refs} aria-label="Remove this bottle">Remove</button>` : ""}
+          ${sourceIndex > 0 ? `<button class="register-secondary register-remove" type="button" data-remove-source ${refs} aria-label="Remove this stock item">Remove</button>` : ""}
           <small class="register-source-detail" data-source-detail>${escapeHtml(bottle ? `${type?.name || "Stock"}: ${registerSourceText(bottle)}` : "Unknown stock item")}</small>
         </div>`;
     }).join("");
@@ -3969,7 +3970,7 @@ document.querySelector("#typeForm").addEventListener("submit", async (event) => 
     return;
   }
   if (measure === RNMBDomain.MEASURE_UNIT && !(Number.isFinite(unitOz) && unitOz > 0)) {
-    showToast("A counted type needs the volume of one unit, in ounces.");
+    showToast("A counted type needs the volume of one unit, such as 12 oz or 355 ml.");
     return;
   }
   // A database without supabase/host-mode.sql has no measure column and still
@@ -4039,7 +4040,17 @@ document.querySelector("#bottleForm").addEventListener("submit", async (event) =
   event.currentTarget.sizeOz.dataset.measure = RNMBDomain.MEASURE_OZ;
   event.currentTarget.price.value = 0;
   event.currentTarget.date.value = today();
-  await saveState("Bottle added to inventory.", (db) => db.addBottle(bottle));
+  if (!(await saveState("", (db) => db.addBottle(bottle)))) return;
+  // Buying stock puts it on the menu as a straight pour or a counted item, unless
+  // the menu already sells that type on its own. Decided after the save, so it
+  // reads the menu as it is now, including another device's items.
+  const serving = hostModeAvailable ? RNMBDomain.autoMenuItem(typeById(bottle.typeId), state.menuItems) : null;
+  if (!serving) {
+    showToast(STOCK_ADDED_MESSAGE);
+    return;
+  }
+  const kind = MENU_KIND_LABELS[serving.kind].toLowerCase();
+  await hostAction(`${STOCK_ADDED_MESSAGE} ${serving.name} is on the menu as a ${kind}.`, (db) => db.saveMenuItem(serving));
 });
 
 document.querySelector("#nightForm").addEventListener("submit", async (event) => {
@@ -4084,7 +4095,7 @@ document.querySelector("#pourForm").addEventListener("submit", async (event) => 
     }
     pour = preparePour(night, { personId: data.get("personId"), bottleId: data.get("bottleId"), ounces: amount });
   } catch (error) {
-    showToast(error.userMessage || "Pick a stocked bottle and a valid pour.");
+    showToast(error.userMessage || "Pick a stock item and a valid amount.");
     return;
   }
   const bottle = bottleById(pour.bottleId);
@@ -4116,7 +4127,7 @@ document.body.addEventListener("click", async (event) => {
   const bottleRefusal = bottleId ? bottleDeleteRefusal(bottleId) : null;
   if (bottleRefusal) {
     showToast(bottleRefusal);
-  } else if (bottleId && confirm("Remove this bottle and its receipt from the dashboard?")) {
+  } else if (bottleId && confirm("Remove this stock item and its receipt from the dashboard?")) {
     state.bottles = state.bottles.filter((bottle) => bottle.id !== bottleId);
     state.stockAdjustments = state.stockAdjustments.filter((adjustment) => adjustment.bottleId !== bottleId);
     state.nights.forEach((night) => {

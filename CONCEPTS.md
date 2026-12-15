@@ -66,6 +66,9 @@ A Night with guests, where a bar register is open and guest Drinks go onto Guest
 ### Guest Tab
 A running total for one named guest across a Host Night, closed either as paid — naming the Crew Member who collected the money — or as written off, naming the Crew Member who absorbs what its Drinks cost. Either way the closing Crew Member is recorded by Name Snapshot, so the Tab outlives them.
 
+### Leader
+The Party or Parties with the highest total of standard drinks across every Night in the window the consumption chart is showing. A tie makes every tied Party a Leader. Only crew Drinks count, so a guest is never a Leader.
+
 ## Quotebook
 
 ### Quotebook

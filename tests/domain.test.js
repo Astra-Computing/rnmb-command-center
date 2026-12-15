@@ -1492,6 +1492,42 @@ test("quickLogAmount is 1.5 oz for poured stock and 1 unit for counted stock", (
   assert.equal(D.quickLogAmount(null), 1.5);
 });
 
+test("servingAmount is one unit when counted, a glass of beer or wine, and a shot of anything else", () => {
+  assert.equal(D.servingAmount({ measure: "unit", category: "Beer" }), 1);
+  assert.equal(D.servingAmount({ measure: "oz", category: "Beer" }), 12);
+  assert.equal(D.servingAmount({ measure: "oz", category: "Wine" }), 5);
+  assert.equal(D.servingAmount({ measure: "oz", category: "Whiskey" }), 1.5);
+  assert.equal(D.servingAmount(null), 1.5);
+});
+
+test("autoMenuItem puts a bought type on the menu once, as a straight pour or a counted item", () => {
+  const bourbon = { id: "t-bourbon", name: "Bourbon", category: "Whiskey", abv: 45, measure: "oz" };
+  const wine = { id: "t-wine", name: "House Red", category: "Wine", abv: 13, measure: "oz" };
+  const lager = { id: "t-lager", name: "Lager", category: "Beer", abv: 5, measure: "unit", unitOz: 12 };
+  const tonic = { id: "t-tonic", name: "Tonic", category: "Mixer", abv: 0, measure: "oz" };
+  const soda = { id: "t-soda", name: "Cola", category: "Mixer", abv: 0, measure: "unit", unitOz: 12 };
+
+  assert.deepEqual(D.autoMenuItem(bourbon, []), { name: "Bourbon", kind: "straight", ingredients: [{ typeId: "t-bourbon", amount: 1.5 }] });
+  assert.deepEqual(D.autoMenuItem(wine, []).ingredients, [{ typeId: "t-wine", amount: 5 }]);
+  assert.deepEqual(D.autoMenuItem(lager, []), { name: "Lager", kind: "counted", ingredients: [{ typeId: "t-lager", amount: 1 }] });
+  assert.equal(D.autoMenuItem(soda, []).kind, "counted", "a counted mixer is still a drink on its own");
+  assert.equal(D.autoMenuItem(tonic, []), null, "a poured mixer is a cocktail ingredient, not a straight pour");
+  assert.equal(D.autoMenuItem(null, []), null);
+
+  // Already sold on its own: a second bottle adds nothing.
+  const existing = [{ id: "m1", name: "Neat bourbon", kind: "straight", ingredients: [{ typeId: "t-bourbon", amount: 2 }] }];
+  assert.equal(D.autoMenuItem(bourbon, existing), null);
+  // A cocktail that uses the type does not count as selling it on its own.
+  const cocktail = [{ id: "m2", name: "Old Fashioned", kind: "cocktail", ingredients: [{ typeId: "t-bourbon", amount: 2 }] }];
+  assert.equal(D.autoMenuItem(bourbon, cocktail).name, "Bourbon");
+  // A name already taken by another item gets qualified, case-insensitively, and gives up after that.
+  const named = [{ id: "m3", name: "bourbon", kind: "cocktail", ingredients: [{ typeId: "t-other", amount: 1 }] }];
+  assert.equal(D.autoMenuItem(bourbon, named).name, "Bourbon, straight pour");
+  assert.equal(D.autoMenuItem(lager, [{ id: "m4", name: "Lager", kind: "cocktail", ingredients: [] }]).name, "Lager, single");
+  const both = [...named, { id: "m5", name: "Bourbon, Straight Pour", kind: "cocktail", ingredients: [] }];
+  assert.equal(D.autoMenuItem(bourbon, both), null);
+});
+
 test("recentLogItems lists the last eight distinct bottles and menu items a person logged, newest first", () => {
   const bottles = ["b1", "b2", "b3", "b4", "b5", "b6", "b7"].map((id) => ({ id, typeId: "t-tequila", size: 25, remaining: 10 }));
   const menuItems = [{ id: "m1", name: "Margarita" }, { id: "m2", name: "Paloma" }, { id: "m3", name: "Shot" }];
