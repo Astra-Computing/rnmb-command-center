@@ -172,6 +172,8 @@ Every quotebook used by the tests is made up (`tests/fixtures/parser/`). Never t
 
 The Vercel project is connected to this repository. **A push to `main` deploys production**, and a push to any other branch makes a preview deployment. No build command is required.
 
+Supabase pauses a free project after about a week of low activity, and then the shared data is not available. The schedule `keep-database-awake` in [vercel.json](vercel.json) runs [api/keep-awake.js](api/keep-awake.js) every six hours. It makes one small read, which keeps the database awake. The function has no public address. To see its runs, open the project's **Schedules** tab in Vercel.
+
 Vercel blocks a deployment whose commit author it cannot match to a member of the Vercel team. Commit as the team member's GitHub identity, with a real email address (a GitHub `noreply` address is refused).
 
 You can still deploy from the CLI, for example from a branch:
